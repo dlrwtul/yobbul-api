@@ -1,6 +1,6 @@
 # Yobbul API
 
-Backend de la plateforme Yobbul : 7 microservices NestJS indépendants qui communiquent via Kafka, partagent un schéma Prisma (PostgreSQL) et exposent des API REST + WebSocket temps réel.
+Backend de la plateforme Yobbul : 8 services NestJS (1 gateway + 7 microservices) qui communiquent via Kafka, partagent un schéma Prisma (PostgreSQL) et exposent une API REST unifiée sur le port 3000 + WebSocket temps réel sur le port 3003.
 
 ---
 
@@ -39,14 +39,17 @@ npx prisma migrate dev
 npx prisma db seed   # données de test (optionnel)
 
 # 6. Démarrer les services (chacun en watch)
-npm run start:auth          # → :3001
+npm run start:gateway       # → :3000 (point d'entrée unique REST)
+npm run start:auth          # → :3001 (interne Docker uniquement)
 npm run start:orders        # → :3002
-npm run start:tracking      # → :3003
+npm run start:tracking      # → :3003 (WebSocket — exposé directement)
 npm run start:payments      # → :3004
 npm run start:notifications # → :3005
 npm run start:drivers       # → :3006
 npm run start:chat          # → :3008
 ```
+
+> En développement local, démarrer le gateway en premier. Les clients mobiles et l'admin ne communiquent qu'avec `:3000` (REST) et `:3003` (WebSocket).
 
 ---
 
@@ -117,29 +120,40 @@ npm run start:chat          # → :3008
 ```
 yobbul-api/
 ├── apps/
+│   ├── gateway/         # Point d'entrée unique REST — proxy HTTP natif Node.js
+│   │                    #   :3000 (exposé)  GET /health
+│   │                    #   Routing : /api/v1/auth/* → auth:3001
+│   │                    #            /api/v1/orders/* → orders:3002
+│   │                    #            /api/v1/payments/* → payments:3004
+│   │                    #            /api/v1/notifications/* → notifications:3005
+│   │                    #            /api/v1/drivers/* → drivers:3006
+│   │                    #            /api/v1/chat/* → chat:3008
+│   │                    #            /api/v1/admin/* → auth:3001
+│   │
 │   ├── auth/            # OTP SMS (AfricasTalking), JWT RS256, refresh tokens
-│   │                    #   :3001  POST /request-otp  /verify-otp  /refresh  /logout
-│   │                    #          GET  /me
+│   │                    #   :3001 (interne)  POST /request-otp  /verify-otp  /refresh  /logout
+│   │                    #                    GET  /me
 │   │
 │   ├── orders/          # Cycle de vie complet des commandes, estimation IA, photos S3
-│   │                    #   :3002  POST /estimate  /  POST /:id/confirm-pickup|delivery
-│   │                    #          GET  /  /:id   PATCH /:id/cancel  /:id/rate
+│   │                    #   :3002 (interne)  POST /estimate  /  /:id/confirm-pickup|delivery
+│   │                    #                    GET  /  /:id   PATCH /:id/cancel  /:id/rate
 │   │
-│   ├── tracking/        # Gateway WebSocket (Socket.io) — positions livreurs + statuts
-│   │                    #   :3003  WS  /tracking  |  GET /:id/share-token
+│   ├── tracking/        # WebSocket Socket.io — positions livreurs + statuts temps réel
+│   │                    #   :3003 (exposé, WebSocket non proxyfié)
+│   │                    #   WS  /tracking  |  GET /:id/share-token
 │   │
 │   ├── payments/        # Webhooks Wave & CinetPay, calcul des gains livreurs
-│   │                    #   :3004  (consommateur Kafka order.delivered)
+│   │                    #   :3004 (interne, consommateur Kafka order.delivered)
 │   │
 │   ├── notifications/   # Fan-out push Firebase / SMS / email — consommateur Kafka
-│   │                    #   :3005  POST /push/bulk  (admin)
+│   │                    #   :3005 (interne)  POST /push/bulk  (admin)
 │   │
 │   ├── drivers/         # Inscription, KYC, missions, statut en ligne, position GPS
-│   │                    #   :3006  POST /register  /missions/:id/accept|reject
-│   │                    #          GET  /me   PUT /me/online|offline|location
+│   │                    #   :3006 (interne)  POST /register  /missions/:id/accept|reject
+│   │                    #                    GET  /me   PUT /me/online|offline|location
 │   │
 │   └── chat/            # Chat temps réel client-livreur — backend MongoDB (stub)
-│                        #   :3008
+│                        #   :3008 (interne)
 │
 ├── libs/
 │   ├── common/          # JwtVerifyGuard, RolesGuard, @CurrentUser, @Roles,
@@ -190,13 +204,14 @@ yobbul-api/
 
 ```bash
 # Développement — hot-reload (ts-node-dev)
-npm run start:auth          # auth-service          :3001
-npm run start:orders        # orders-service        :3002
+npm run start:gateway       # gateway               :3000 ← démarrer en premier
+npm run start:auth          # auth-service          :3001 (interne)
+npm run start:orders        # orders-service        :3002 (interne)
 npm run start:tracking      # tracking-service (WS) :3003
-npm run start:payments      # payments-service      :3004
-npm run start:notifications # notifications-service :3005
-npm run start:drivers       # drivers-service       :3006
-npm run start:chat          # chat-service          :3008
+npm run start:payments      # payments-service      :3004 (interne)
+npm run start:notifications # notifications-service :3005 (interne)
+npm run start:drivers       # drivers-service       :3006 (interne)
+npm run start:chat          # chat-service          :3008 (interne)
 
 # Build production
 npm run build               # Tous les services
@@ -229,7 +244,15 @@ docker compose logs -f      # Suivre les logs en temps réel
 
 ## API / Endpoints
 
-### Auth — :3001 `/api/v1/auth`
+> Tous les appels REST passent par le **gateway :3000**. Les ports internes (3001–3008) ne sont accessibles que depuis le réseau Docker.
+
+### Gateway — :3000
+
+| Méthode | Path | Description |
+|---|---|---|
+| `GET` | `/health` | Santé du gateway + liste des routes actives |
+
+### Auth — via gateway `/api/v1/auth`
 
 | Méthode | Path | Description |
 |---|---|---|
@@ -239,7 +262,7 @@ docker compose logs -f      # Suivre les logs en temps réel
 | `POST` | `/logout` | Révoque le refresh token |
 | `GET` | `/me` | Profil de l'utilisateur authentifié |
 
-### Orders — :3002 `/api/v1/orders`
+### Orders — via gateway `/api/v1/orders`
 
 | Méthode | Path | Description |
 |---|---|---|
@@ -252,7 +275,7 @@ docker compose logs -f      # Suivre les logs en temps réel
 | `POST` | `/:id/confirm-pickup` | Livreur confirme la collecte |
 | `POST` | `/:id/confirm-delivery` | Livreur confirme la livraison |
 
-### Tracking — :3003
+### Tracking — :3003 (connexion directe, WebSocket non proxyfié)
 
 | Type | Chemin / Événement | Description |
 |---|---|---|
@@ -262,7 +285,7 @@ docker compose logs -f      # Suivre les logs en temps réel
 | on `order:status` | `{ status, updatedAt }` | Changement de statut |
 | `GET` | `/api/v1/tracking/:id/share-token` | Token suivi public (sans auth) |
 
-### Drivers — :3006 `/api/v1/drivers`
+### Drivers — via gateway `/api/v1/drivers`
 
 | Méthode | Path | Description |
 |---|---|---|
@@ -274,7 +297,7 @@ docker compose logs -f      # Suivre les logs en temps réel
 | `POST` | `/missions/:order_id/accept` | Accepter une mission |
 | `POST` | `/missions/:order_id/reject` | Refuser une mission |
 
-### Notifications — :3005 `/api/v1/notifications`
+### Notifications — via gateway `/api/v1/notifications`
 
 | Méthode | Path | Description | Rôle |
 |---|---|---|---|

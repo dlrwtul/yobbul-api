@@ -7,7 +7,8 @@
     "seed": "ts-node --compiler-options {\"module\":\"CommonJS\"} prisma/seed.ts"
   },
   "scripts": {
-    "build": "npm run build:auth && npm run build:orders && npm run build:tracking && npm run build:payments && npm run build:notifications && npm run build:drivers && npm run build:chat",
+    "build": "npm run build:gateway && npm run build:auth && npm run build:orders && npm run build:tracking && npm run build:payments && npm run build:notifications && npm run build:drivers && npm run build:chat",
+    "build:gateway": "nest build gateway",
     "build:auth": "nest build auth",
     "build:orders": "nest build orders",
     "build:tracking": "nest build tracking",
@@ -16,6 +17,7 @@
     "build:drivers": "nest build drivers",
     "build:chat": "nest build chat",
     "format": "prettier --write \"apps/**/*.ts\" \"libs/**/*.ts\"",
+    "start:gateway": "ts-node -r tsconfig-paths/register apps/gateway/src/main.ts",
     "start:auth": "ts-node -r tsconfig-paths/register apps/auth/src/main.ts",
     "start:orders": "ts-node -r tsconfig-paths/register apps/orders/src/main.ts",
     "start:tracking": "ts-node -r tsconfig-paths/register apps/tracking/src/main.ts",
@@ -28,6 +30,7 @@
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage",
     "type-check": "tsc --noEmit",
+    "dev:gateway": "nodemon --watch \"apps/gateway/src/**/*.ts\" --ext ts --exec \"ts-node -r tsconfig-paths/register apps/gateway/src/main.ts\"",
     "dev:auth": "nodemon --watch \"apps/auth/src/**/*.ts\" --watch \"libs/**/*.ts\" --ext ts --exec \"ts-node -r tsconfig-paths/register apps/auth/src/main.ts\"",
     "dev:orders": "nodemon --watch \"apps/orders/src/**/*.ts\" --watch \"libs/**/*.ts\" --ext ts --exec \"ts-node -r tsconfig-paths/register apps/orders/src/main.ts\"",
     "dev:tracking": "nodemon --watch \"apps/tracking/src/**/*.ts\" --watch \"libs/**/*.ts\" --ext ts --exec \"ts-node -r tsconfig-paths/register apps/tracking/src/main.ts\"",
