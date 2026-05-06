@@ -1,0 +1,98 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master, develop]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  ci:
+    name: Lint · Type-check · Test · Build
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: yobbul
+          POSTGRES_PASSWORD: ci_password
+          POSTGRES_DB: yobbul_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://yobbul:ci_password@localhost:5432/yobbul_test
+      REDIS_HOST: localhost
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ""
+      JWT_PRIVATE_KEY_BASE64: ${{ secrets.JWT_PRIVATE_KEY_BASE64 }}
+      JWT_PUBLIC_KEY_BASE64: ${{ secrets.JWT_PUBLIC_KEY_BASE64 }}
+      JWT_EXPIRES_IN: 1h
+      JWT_REFRESH_EXPIRES_IN: 30d
+      AT_API_KEY: ci_stub
+      AT_USERNAME: sandbox
+      AT_SENDER_ID: Yobbul
+      KAFKA_BROKERS: localhost:9092
+      KAFKA_CLIENT_ID: yobbul-ci
+      KAFKA_GROUP_ID: yobbul-ci-consumers
+      AI_SERVICE_URL: http://localhost:8000
+      AWS_REGION: eu-west-3
+      AWS_BUCKET_NAME: yobbul-ci
+      AWS_ACCESS_KEY_ID: ci_stub
+      AWS_SECRET_ACCESS_KEY: ci_stub
+      FIREBASE_PROJECT_ID: yobbul-ci
+      FIREBASE_SERVICE_ACCOUNT_KEY: "{}"
+      ANTHROPIC_API_KEY: ci_stub
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      - name: Run migrations (test DB)
+        run: npx prisma migrate deploy
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Type-check
+        run: npm run type-check
+
+      - name: Test with coverage
+        run: npm run test:cov
+        continue-on-error: false
+
+      - name: Build
+        run: npm run build
+
+      - name: Upload coverage
+        uses: codecov/codecov-action@v4
+        if: always()
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false

@@ -1,0 +1,537 @@
+// Yobbul — Prisma Schema v1.0
+// PostgreSQL — Service principal
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Enums ────────────────────────────────────────────────
+
+enum UserRole {
+  client
+  driver
+  admin
+  super_admin
+}
+
+enum DriverStatus {
+  pending
+  active
+  suspended
+  banned
+}
+
+enum VehicleType {
+  moto
+  bicycle
+  car
+  tricycle
+}
+
+enum DriverLevel {
+  starter
+  silver
+  gold
+  elite
+}
+
+enum OrderStatus {
+  pending
+  searching
+  assigned
+  collecting
+  collected
+  delivering
+  delivered
+  cancelled
+  failed
+}
+
+enum PackageType {
+  standard
+  fragile
+  food
+  document
+  liquid
+}
+
+enum WeightRange {
+  lt1
+  lt1to5
+  lt5to15
+  gt15
+}
+
+enum PaymentMethod {
+  wave
+  orange_money
+  card
+  cash
+  credits
+}
+
+enum PaymentStatus {
+  pending
+  paid
+  refunded
+  failed
+}
+
+enum PaymentTransactionStatus {
+  pending
+  completed
+  failed
+  refunded
+}
+
+enum CancelledBy {
+  client
+  driver
+  system
+}
+
+enum NotificationChannel {
+  push
+  sms
+  email
+}
+
+enum KycStatus {
+  pending
+  approved
+  rejected
+  resubmit_required
+}
+
+enum AdminRole {
+  super_admin
+  admin
+  support_agent
+  finance
+  dispatcher
+  kyc_agent
+  analyst
+}
+
+enum AdminTokenType {
+  set_password
+  reset_password
+}
+
+// ─── Users ────────────────────────────────────────────────
+
+model User {
+  id             String     @id @default(uuid())
+  phone          String     @unique @db.VarChar(20)
+  email          String?    @unique @db.VarChar(255)
+  firstName      String     @map("first_name") @db.VarChar(100)
+  lastName       String     @map("last_name") @db.VarChar(100)
+  avatarUrl      String?    @map("avatar_url")
+  isVerified     Boolean    @default(false) @map("is_verified")
+  isActive       Boolean    @default(true) @map("is_active")
+  yobbulCredits  Decimal    @default(0) @db.Decimal(12, 2) @map("yobbul_credits")
+  preferredLang  String     @default("fr") @db.VarChar(5) @map("preferred_lang")
+  roles          UserRole[] @default([client])
+  createdAt      DateTime   @default(now()) @map("created_at")
+  updatedAt      DateTime   @updatedAt @map("updated_at")
+
+  driver         Driver?
+  clientOrders   Order[]          @relation("ClientOrders")
+  refreshTokens  RefreshToken[]
+  promoUsages    PromoUsage[]
+
+  @@map("users")
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  token     String   @unique
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+// ─── Drivers ──────────────────────────────────────────────
+
+model Driver {
+  id              String       @id @default(uuid())
+  userId          String       @unique @map("user_id")
+  status          DriverStatus @default(pending)
+  vehicleType     VehicleType  @map("vehicle_type")
+  vehiclePlate    String?      @db.VarChar(20) @map("vehicle_plate")
+  rating          Decimal      @default(5.0) @db.Decimal(3, 2)
+  totalDeliveries Int          @default(0) @map("total_deliveries")
+  completionRate  Decimal      @default(100.0) @db.Decimal(5, 2) @map("completion_rate")
+  acceptanceRate  Decimal      @default(100.0) @db.Decimal(5, 2) @map("acceptance_rate")
+  punctualityScore Decimal     @default(100.0) @db.Decimal(5, 2) @map("punctuality_score")
+  level           DriverLevel  @default(starter)
+  isOnline        Boolean      @default(false) @map("is_online")
+  currentLat      Decimal?     @db.Decimal(10, 8) @map("current_lat")
+  currentLng      Decimal?     @db.Decimal(11, 8) @map("current_lng")
+  commissionRate  Decimal      @default(20.0) @db.Decimal(4, 2) @map("commission_rate")
+  createdAt       DateTime     @default(now()) @map("created_at")
+
+  user            User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  driverOrders    Order[]      @relation("DriverOrders")
+  kycDocument     KycDocument?
+  earnings        DriverEarning[]
+
+  @@index([status])
+  @@index([isOnline])
+  @@map("drivers")
+}
+
+model KycDocument {
+  id                  String    @id @default(uuid())
+  driverId            String    @unique @map("driver_id")
+  cniRecto            String?   @map("cni_recto")
+  cniVerso            String?   @map("cni_verso")
+  selfieUrl           String?   @map("selfie_url")
+  vehicleRegistration String?   @map("vehicle_registration")
+  insuranceUrl        String?   @map("insurance_url")
+  vehiclePhotoFront   String?   @map("vehicle_photo_front")
+  vehiclePhotoRear    String?   @map("vehicle_photo_rear")
+  kycScore            Decimal?  @db.Decimal(5, 2) @map("kyc_score")
+  status              KycStatus @default(pending)
+  reviewedBy          String?   @map("reviewed_by")
+  reviewedAt          DateTime? @map("reviewed_at")
+  rejectionReason     String?   @map("rejection_reason")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+
+  driver              Driver    @relation(fields: [driverId], references: [id], onDelete: Cascade)
+
+  @@map("kyc_documents")
+}
+
+// ─── Orders ───────────────────────────────────────────────
+
+model Order {
+  id                  String        @id @default(uuid())
+  clientId            String        @map("client_id")
+  driverId            String?       @map("driver_id")
+  status              OrderStatus   @default(pending)
+  pickupAddress       String        @map("pickup_address")
+  pickupLat           Decimal       @db.Decimal(10, 8) @map("pickup_lat")
+  pickupLng           Decimal       @db.Decimal(11, 8) @map("pickup_lng")
+  pickupInstructions  String?       @map("pickup_instructions")
+  dropoffAddress      String        @map("dropoff_address")
+  dropoffLat          Decimal       @db.Decimal(10, 8) @map("dropoff_lat")
+  dropoffLng          Decimal       @db.Decimal(11, 8) @map("dropoff_lng")
+  recipientPhone      String?       @db.VarChar(20) @map("recipient_phone")
+  packageType         PackageType   @map("package_type")
+  weightRange         WeightRange   @map("weight_range")
+  specialInstructions String?       @map("special_instructions")
+  packagePhotoUrl     String?       @map("package_photo_url")
+  distanceKm          Decimal?      @db.Decimal(8, 3) @map("distance_km")
+  basePrice           Decimal       @db.Decimal(10, 2) @map("base_price")
+  surgeMultiplier     Decimal       @default(1.0) @db.Decimal(4, 2) @map("surge_multiplier")
+  finalPrice          Decimal       @db.Decimal(10, 2) @map("final_price")
+  paymentMethod       PaymentMethod @map("payment_method")
+  paymentStatus       PaymentStatus @default(pending) @map("payment_status")
+  etaMinutes          Int?          @map("eta_minutes")
+  pickupCode          String?       @db.Char(4) @map("pickup_code")
+  deliveryCode        String?       @db.Char(4) @map("delivery_code")
+  proofPhotoUrl       String?       @map("proof_photo_url")
+  clientRating        Int?          @map("client_rating")
+  driverRating        Int?          @map("driver_rating")
+  cancelledBy         CancelledBy?  @map("cancelled_by")
+  cancelReason        String?       @map("cancel_reason")
+  promoCode           String?       @map("promo_code")
+  discountAmount      Decimal       @default(0) @db.Decimal(10, 2) @map("discount_amount")
+  createdAt           DateTime      @default(now()) @map("created_at")
+  assignedAt          DateTime?     @map("assigned_at")
+  collectedAt         DateTime?     @map("collected_at")
+  deliveredAt         DateTime?     @map("delivered_at")
+
+  client              User          @relation("ClientOrders", fields: [clientId], references: [id])
+  driver              Driver?       @relation("DriverOrders", fields: [driverId], references: [id])
+  payment             Payment?
+  earning             DriverEarning?
+
+  @@index([clientId], map: "idx_orders_client")
+  @@index([driverId], map: "idx_orders_driver")
+  @@index([status], map: "idx_orders_status")
+  @@index([createdAt(sort: Desc)], map: "idx_orders_created")
+  @@index([pickupLat, pickupLng], map: "idx_orders_pickup_geo")
+  @@map("orders")
+}
+
+// ─── Payments ─────────────────────────────────────────────
+
+model Payment {
+  id            String                   @id @default(uuid())
+  orderId       String                   @unique @map("order_id")
+  clientId      String                   @map("client_id")
+  amount        Decimal                  @db.Decimal(10, 2)
+  method        PaymentMethod
+  status        PaymentTransactionStatus @default(pending)
+  externalRef   String?                  @map("external_ref") @db.VarChar(255)
+  webhookData   Json?                    @map("webhook_data")
+  refundedAt    DateTime?                @map("refunded_at")
+  refundReason  String?                  @map("refund_reason")
+  createdAt     DateTime                 @default(now()) @map("created_at")
+  updatedAt     DateTime                 @updatedAt @map("updated_at")
+
+  order         Order                    @relation(fields: [orderId], references: [id])
+
+  @@index([clientId], map: "idx_payments_client")
+  @@index([status], map: "idx_payments_status")
+  @@map("payments")
+}
+
+// ─── Driver Earnings ──────────────────────────────────────
+
+model DriverEarning {
+  id          String    @id @default(uuid())
+  driverId    String    @map("driver_id")
+  orderId     String    @unique @map("order_id")
+  grossAmount Decimal   @db.Decimal(10, 2) @map("gross_amount")
+  commission  Decimal   @db.Decimal(10, 2)
+  netAmount   Decimal   @db.Decimal(10, 2) @map("net_amount")
+  isPaid      Boolean   @default(false) @map("is_paid")
+  paidAt      DateTime? @map("paid_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  driver      Driver    @relation(fields: [driverId], references: [id])
+  order       Order     @relation(fields: [orderId], references: [id])
+
+  @@index([driverId], map: "idx_earnings_driver")
+  @@index([isPaid], map: "idx_earnings_unpaid")
+  @@map("driver_earnings")
+}
+
+// ─── Notifications ────────────────────────────────────────
+
+model NotificationLog {
+  id        String              @id @default(uuid())
+  userId    String              @map("user_id")
+  channel   NotificationChannel
+  title     String?             @db.VarChar(255)
+  body      String
+  data      Json?
+  isRead    Boolean             @default(false) @map("is_read")
+  sentAt    DateTime            @default(now()) @map("sent_at")
+  readAt    DateTime?           @map("read_at")
+
+  @@index([userId], map: "idx_notif_user")
+  @@index([sentAt(sort: Desc)], map: "idx_notif_sent")
+  @@map("notification_logs")
+}
+
+// ─── Promo Codes ──────────────────────────────────────────
+
+model PromoCode {
+  id              String    @id @default(uuid())
+  code            String    @unique @db.VarChar(50)
+  description     String?
+  discountType    String    @map("discount_type") @db.VarChar(20)
+  discountValue   Decimal   @db.Decimal(10, 2) @map("discount_value")
+  minOrderAmount  Decimal?  @db.Decimal(10, 2) @map("min_order_amount")
+  maxUsages       Int?      @map("max_usages")
+  usagesCount     Int       @default(0) @map("usages_count")
+  validFrom       DateTime  @map("valid_from")
+  validUntil      DateTime? @map("valid_until")
+  isActive        Boolean   @default(true) @map("is_active")
+  createdBy       String    @map("created_by")
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  usages          PromoUsage[]
+
+  @@index([code])
+  @@index([isActive, validUntil])
+  @@map("promo_codes")
+}
+
+model PromoUsage {
+  id          String    @id @default(uuid())
+  promoCodeId String    @map("promo_code_id")
+  userId      String    @map("user_id")
+  orderId     String    @map("order_id")
+  discount    Decimal   @db.Decimal(10, 2)
+  usedAt      DateTime  @default(now()) @map("used_at")
+
+  promoCode   PromoCode @relation(fields: [promoCodeId], references: [id])
+  user        User      @relation(fields: [userId], references: [id])
+
+  @@unique([promoCodeId, userId])
+  @@index([userId])
+  @@map("promo_usages")
+}
+
+// ─── Admin Users ──────────────────────────────────────────
+
+model AdminUser {
+  id              String    @id @default(cuid())
+  email           String    @unique @db.VarChar(255)
+  name            String    @db.VarChar(255)
+  role            AdminRole @default(admin)
+  passwordHash    String?   @map("password_hash")
+  passwordSetAt   DateTime? @map("password_set_at")
+  totpSecret      String?   @map("totp_secret")
+  totpEnabled     Boolean   @default(false) @map("totp_enabled")
+  totpBackupCodes String[]  @default([]) @map("totp_backup_codes")
+  failedLogins    Int       @default(0) @map("failed_logins")
+  lockedUntil     DateTime? @map("locked_until")
+  lastLoginAt     DateTime? @map("last_login_at")
+  isActive        Boolean   @default(true) @map("is_active")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  tokens    AdminToken[]
+  auditLogs AdminAuditLog[]
+
+  @@map("admin_users")
+}
+
+model AdminToken {
+  id        String         @id @default(cuid())
+  adminId   String         @map("admin_id")
+  token     String         @unique
+  type      AdminTokenType
+  expiresAt DateTime       @map("expires_at")
+  usedAt    DateTime?      @map("used_at")
+  createdAt DateTime       @default(now()) @map("created_at")
+
+  admin     AdminUser      @relation(fields: [adminId], references: [id], onDelete: Cascade)
+
+  @@index([token])
+  @@index([adminId])
+  @@map("admin_tokens")
+}
+
+// ─── Admin Audit Log ──────────────────────────────────────
+// RLS policy (PostgreSQL) à activer en production :
+//   ALTER TABLE admin_audit_logs ENABLE ROW LEVEL SECURITY;
+//   CREATE POLICY audit_insert_only ON admin_audit_logs FOR INSERT WITH CHECK (true);
+//   CREATE POLICY audit_read_own ON admin_audit_logs FOR SELECT USING (admin_id = current_setting('app.current_admin_id'));
+
+model AdminAuditLog {
+  id           String    @id @default(uuid())
+  adminId      String    @map("admin_id")
+  adminRole    AdminRole @map("admin_role")
+  action       String    @db.VarChar(100)
+  resourceType String    @map("resource_type") @db.VarChar(50)
+  resourceId   String    @map("resource_id")
+  previousData Json?     @map("previous_data")
+  newData      Json?     @map("new_data")
+  ipAddress    String?   @map("ip_address") @db.VarChar(45)
+  userAgent    String?   @map("user_agent")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  admin        AdminUser @relation(fields: [adminId], references: [id])
+
+  @@index([adminId], map: "idx_audit_admin")
+  @@index([resourceType, resourceId], map: "idx_audit_resource")
+  @@index([createdAt(sort: Desc)], map: "idx_audit_created")
+  @@map("admin_audit_logs")
+}
+
+// ─── Support Tickets ──────────────────────────────────────
+
+enum TicketPriority {
+  urgent
+  high
+  normal
+  low
+}
+
+enum TicketStatus {
+  open
+  in_progress
+  waiting
+  resolved
+  closed
+}
+
+enum TicketType {
+  refund_request
+  delivery_issue
+  driver_complaint
+  payment_issue
+  app_bug
+  other
+}
+
+enum TicketSenderType {
+  client
+  driver
+}
+
+model Ticket {
+  id          String           @id @default(uuid())
+  senderId    String           @map("sender_id")
+  senderType  TicketSenderType @map("sender_type")
+  orderId     String?          @map("order_id")
+  subject     String           @db.VarChar(255)
+  type        TicketType       @default(other)
+  priority    TicketPriority   @default(normal)
+  status      TicketStatus     @default(open)
+  assignedTo  String?          @map("assigned_to")
+  createdAt   DateTime         @default(now()) @map("created_at")
+  updatedAt   DateTime         @updatedAt @map("updated_at")
+
+  messages    TicketMessage[]
+  actions     TicketAction[]
+
+  @@index([senderId], map: "idx_tickets_sender")
+  @@index([status], map: "idx_tickets_status")
+  @@index([priority, status], map: "idx_tickets_priority")
+  @@index([assignedTo], map: "idx_tickets_agent")
+  @@index([createdAt(sort: Desc)], map: "idx_tickets_created")
+  @@map("tickets")
+}
+
+model TicketMessage {
+  id         String  @id @default(uuid())
+  ticketId   String  @map("ticket_id")
+  senderName String  @map("sender_name") @db.VarChar(255)
+  senderType String  @map("sender_type") @db.VarChar(20)
+  body       String
+  internal   Boolean @default(false)
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  ticket     Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId], map: "idx_ticket_messages_ticket")
+  @@map("ticket_messages")
+}
+
+model TicketAction {
+  id          String   @id @default(uuid())
+  ticketId    String   @map("ticket_id")
+  type        String   @db.VarChar(50)
+  description String
+  actorName   String   @map("actor_name") @db.VarChar(255)
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  ticket      Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId], map: "idx_ticket_actions_ticket")
+  @@map("ticket_actions")
+}
+
+// ─── Config Snapshots ─────────────────────────────────────
+
+model ConfigSnapshot {
+  id       String   @id @default(uuid())
+  type     String   @db.VarChar(20)
+  data     Json
+  savedBy  String   @map("saved_by") @db.VarChar(255)
+  note     String?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([type], map: "idx_config_type")
+  @@index([createdAt(sort: Desc)], map: "idx_config_created")
+  @@map("config_snapshots")
+}
